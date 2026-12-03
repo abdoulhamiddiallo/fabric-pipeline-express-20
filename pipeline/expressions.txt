@@ -1,0 +1,61 @@
+EXPRESS 20 · ROME · TOUTES LES VALEURS À COLLER
+================================================
+
+[Espace de travail]  Fabric_Pipeline_20
+[Lakehouse]          LH_Roma
+[Entrepôt]           WH_Roma
+[Pipeline]           PL_Roma
+
+[Paramètre] nom : countries · type : String · valeur par défaut
+AT+BE+BG+CY+DE+EE+ES+FI+FR+GR+HR+IE+IT+LT+LU+LV+MT+NL+PT+SI+SK
+
+[Variable] as_of · String
+[Variable] flags · Array
+
+[Probe ECB] Web · Connexion : URL de base
+https://data-api.ecb.europa.eu/service/data/
+[Probe ECB] Nom de la connexion
+CN_BCE_WEB
+[Probe ECB] URL relative
+BSI/M.IT.N.A.A30.A.1.U6.2100.Z01.E?format=csvdata&detail=dataonly&lastNObservations=1
+[Probe ECB] Méthode : GET
+
+[Set as_of] Set variable · as_of · valeur (contenu dynamique)
+@split(split(activity('Probe ECB').output.Response, decodeUriComponent('%0A'))[1], ',')[12]
+
+[Get holdings] Copy data · Source HTTP · Connexion : URL de base
+https://data-api.ecb.europa.eu/service/data/
+[Get holdings] Nom de la connexion
+CN_BCE_HTTP
+[Get holdings] URL relative (contenu dynamique)
+@concat('BSI/M.', pipeline().parameters.countries, '.N.A.A30+T00.A.1.U2+U6+Z5.2100+0000.Z01.E?format=csvdata&detail=dataonly&startPeriod=2008-01&endPeriod=', variables('as_of'))
+[Get holdings] Format : Texte délimité · Première ligne comme en-tête : OUI
+[Get holdings] Destination : LH_Roma · Tables · Remplacer
+bsi_sov
+
+[Sync LH] Refresh SQL endpoint · LH_Roma
+
+[Map exposures] Script · WH_Roma · Requête : tout map_exposures.sql
+
+[Home bias 60] Filter · Éléments (contenu dynamique)
+@activity('Map exposures').output.resultSets[0].rows
+[Home bias 60] Condition (contenu dynamique)
+@greaterOrEquals(float(string(item().home_bias)), 60)
+
+[Each flag] ForEach · Séquentiel : OUI · Éléments (contenu dynamique)
+@activity('Home bias 60').output.Value
+
+[Add flag] Append variable (dans la boucle) · flags · valeur (contenu dynamique)
+@concat(item().country, ' ', replace(string(item().home_bias), '.', ','), ' %')
+
+[Post sovereign map] Microsoft Teams · Titre
+Qui détient la dette de qui
+[Post sovereign map] Message (contenu dynamique, avec les accolades)
+@{activity('Map exposures').output.resultSets[1].rows[0].msg} Au-dessus de 60 % : @{join(variables('flags'), ' · ')}.
+
+----- PLAN B : si Set as_of échoue -----
+[Set as_of] valeur fixe
+2026-10
+
+----- RÉSULTAT ATTENDU -----
+Au 2026-10, les banques des 21 pays de la zone euro détiennent 2404 Md€ de dette publique de la zone euro, dont 57,6 % émise par leur propre État. Le plus gros portefeuille national : IT, 409,6 Md€. La plus forte désintoxication : LT, de 97,5 % en 2009-03 à 28,6 %. Au-dessus de 60 % : SK 79,3 % · IT 74,7 % · HR 74,1 % · BG 71,9 % · FR 71,7 % · ES 63,1 %.
